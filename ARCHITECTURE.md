@@ -41,24 +41,53 @@ Hedef "makaledeki sayıları tutturmak" değil. İddianın bizim ölçeğimizde 
 6. **Class imbalance:** CIFAR-10 dengeli, ama rastgele etiket üretiminin de sınıfları dengeli dağıttığını bir assert ile doğrularız.
 7. **Validation ayrımı:** hiperparametre ayarı yaparsak test setinde yapmayız. Train'den ayrılmış validation kullanılır. Makale zaten test setini sadece raporlamak için kullanıyor.
 
-## 5. Dizin yapısı (en küçük hali)
+## 5. Dizin yapısı (repodaki güncel hali)
 
 ```
-project/
+rethinking-generalization-dl/
   ARCHITECTURE.md      bu dosya
-  README.md            nasıl çalıştırılır
+  README.md            nasıl çalıştırılır + analiz notları
+  requirements.txt     torch dışındaki bağımlılıklar
   src/
+    utils.py           cihaz seçimi, seed, JSON okuma/yazma
     data.py            CIFAR yükleme + bozucular (etiket, piksel, gürültü)
-    models.py          CNN ve MLP
-    train.py           tek bir koşu: config alır, CSV üretir, checkpoint yazar
-    constructive.py    E4 (uzantı)
-  notebooks/           her deney için bir notebook; sadece src/'yi çağırır
-  results/             koşuların CSV/JSON çıktıları
-  tests/               bozucuların ve yapıcı çözümün testleri
-  report/              LaTeX (kurs şablonu)
+    models.py          SmallCNN ve MLP
+    train.py           tek bir koşu: config alır, JSON yazar (+ CLI)
+    run_experiments.py E1 + E2'yi topluca koşar
+    evaluate.py        seed'ler üzerinden mean ± sample std
+    plot.py            öğrenme eğrisi ve bozulma süpürmesi PDF'leri
+    constructive.py    E4: Theorem 1 yapıcı çözümü
+    diagnose_dying_relu.py  α=1.0 hatasının teşhis koşuları
+  tests/               data, models, pipeline ve constructive testleri
+  results/             27 koşunun JSON çıktısı (9 koşul × 3 seed)
+    diagnostics/       teşhis koşularının JSON çıktısı (seed 42)
+  figures/             commit'lenmiş 3 PDF
+  notebooks/           boş (yalnızca .gitkeep)
+  report/              main.tex, references.bib
 ```
 
-Notebook'lar mantık içermez, sadece `src/` fonksiyonlarını çağırır ve şekil çizer. Böylece lokalde ve Colab/Kaggle'da aynı kod çalışır.
+Plan: notebook'lar mantık içermez, sadece `src/` fonksiyonlarını çağırır ve şekil çizer. Böylece lokalde ve Colab/Kaggle'da aynı kod çalışır. Notebook'lar henüz yazılmadı.
+
+### 5.1 Model boyutları
+
+| Model | Parametre | Durum |
+|---|---|---|
+| SmallCNN: 4 conv + BatchNorm bloğu, `Linear(16384→256)` → ReLU → `Linear(256→10)` | 5.158.730 | Tüm kayıtlı koşular |
+| MLP: 1 gizli katman, 512 birim | 1.578.506 | Kodda var, kayıtlı sonuç yok |
+
+SmallCNN, makalenin CIFAR-10'da kullandığı small Inception'dan (1.649.402) yaklaşık 3,1 kat **büyüktür**.
+
+### 5.2 Uygulama durumu
+
+| Kod | Durum | Bilinen eksikler |
+|---|---|---|
+| E1 | Uygulandı, koşuldu (40 epoch) | α=1.0'da eğitim başarısız (%10). Piksel/gürültü koşuları da α=1.0 ile yapıldı; üç girdi bozucunun tanımı makaleden farklı |
+| E2 | Uygulandı, koşuldu (40 epoch) | α=0.6 ve 0.8 yakınsamadı; α=1.0 koşuları E1'deki başarısız koşularla aynı |
+| E3 | **Bekliyor** | Augmentation kodu yok, regularizer koşusu yok |
+| E4 | Uygulandı | 10 çıkışlı: `d + 11n` parametre (n=1000 için 14.072). Kod ve testler hâlâ `2n + d` (5.072) raporluyor |
+| Colab/Kaggle notebook'ları | **Bekliyor** | `notebooks/` boş |
+
+α=1.0 hatasının nedeni (yalnızca seed 42'de ölçüldü): sınıflandırıcı başlığındaki 256 ReLU biriminin tamamı ilk epoch'un sonunda ölü, loss ln 10 ≈ 2,3026'da kalıyor. Aynı seed ile teşhis koşularında başlığa `BatchNorm1d(256)` eklemek veya `lr=0.001` kullanmak ezberlemeyi sağladı. Koşular `python -m src.diagnose_dying_relu` ile tekrarlanabilir. Bu düzeltmeler eğitim koduna (`train.py`, `models.py`) uygulanmadı.
 
 ## 6. İş bölümü
 
@@ -86,6 +115,25 @@ Kontroller:
 - `A` kötü koşullanabilir: float64 kullan, kalan hatayı (residual) raporla.
 - Çözülen ağın test doğruluğunu da ölç. Beklenti: rastgele düzeyde. Bu "kapasite ≠ genelleme" noktasını gösterir.
 - İsteğe bağlı: aynı boyutlu ağı SGD ile eğit, ağırlık normlarını karşılaştır (makalenin Bölüm 5'ine bağlanır).
+
+### 7.1 Kilitli kararlardan sapmalar (2026-11-26 itibarıyla kod)
+
+§3, §4, §7 ve §10'daki kararlar olduğu gibi bırakıldı. Aşağıdakiler kodun bunlardan ayrıldığı noktalardır. Bu sapmaların grupta konuşulup onaylandığına dair repoda kayıt yok; **grup onayı bekliyor**.
+
+| Karar | Koddaki durum |
+|---|---|
+| §3 Model: Inception/ResNet benzeri küçük CNN | Inception modülü veya residual bağlantı içermeyen düz CNN; makalenin small Inception'ından büyük |
+| §3 Model: MLP | Kodda var, koşulmadı |
+| §3 Cihaz tek yerde seçilir | `constructive.py` kendi `--device` seçeneğini (`auto`/`cuda`/`cpu`) sunuyor |
+| §3 Notebook'lar Colab/Kaggle'da çalışır | Notebook yok |
+| §3 Düzenli checkpoint, kaldığı yerden devam | Yalnızca isteğe bağlı son ağırlık kaydı (varsayılan kapalı, CLI seçeneği yok); resume yok |
+| §3 Şekiller sonuç dosyalarından üretilir, elle sayı girilmez | Commit'lenmiş şekilleri üreten kod repoda yok (`plot.py` bu halleriyle üretmiyor); rapor tabloları elle yazılmış |
+| §3 Her parametre tek yerde tanımlanır | Varsayılanlar `train.py` (iki yerde) ve `run_experiments.py` içinde tekrar ediyor; ikisi E1 girdi modlarında farklı α kullanıyor (1.0 ve 0.0) |
+| §7 `z_i` farklılığı assert edilir | Assert yok; kod sıralı kopyada eşit değerleri kaydırıyor ama `A` orijinal `z` ile kuruluyor |
+| §7 Parametre sayısı `2n + d` | 10 çıkışlı uygulama `d + 11n` |
+| §7, §10.1 E4 her zaman CPU + float64 | float64 korunuyor, ancak GPU destekleniyor; raporlanan koşular CUDA'da |
+| §7 Çekirdek (E1–E3) bitmeden E4'e başlanmaz | E4 uygulandı, E3 bekliyor |
+| §7 İsteğe bağlı SGD ağırlık normu karşılaştırması | Yapılmadı (isteğe bağlıydı) |
 
 ## 8. Teslim kontrol listesi
 

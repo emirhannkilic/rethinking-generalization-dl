@@ -27,7 +27,7 @@
 
 %% ---------- Guide-box toggle ----------
 \newif\ifshowguides
-\showguidestrue   % Set to \showguidesfalse to hide all guide boxes before submission
+\showguidesfalse   % Guide boxes hidden for final submission
 
 \newcommand{\guide}[1]{%
   \ifshowguides
@@ -80,26 +80,31 @@ neural networks possess sufficient capacity to memorize entire datasets with
 randomized labels, achieving near-zero training error while maintaining
 meaningful generalization on clean data. This challenges conventional wisdom
 that explicit regularization is the primary driver of generalization. In this
-reproduction study for CMP4509, we re-implement the core randomization and
-corruption experiments from Section~2 of the paper using CIFAR-10~\cite{krizhevsky2009learning}
-with a $5{,}158{,}730$-parameter convolutional network (SmallCNN) and an MLP-512
-trained with standard mini-batch SGD (momentum $= 0.9$, learning rate $= 0.01$,
+reproduction study for CMP4509, we re-implement the randomization and
+label-corruption experiments from Section~2 of the paper using CIFAR-10~\cite{krizhevsky2009learning}
+with a $5{,}158{,}730$-parameter convolutional network (SmallCNN)
+trained with mini-batch SGD (momentum $= 0.9$, learning rate $= 0.01$,
 without explicit regularizers or data augmentation) for $40$ epochs across three
 random seeds ($42, 123, 456$). We sweep label corruption rates
-$\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$ and test four input-corruption
-modes (true pixels, shuffled pixels, random pixels, Gaussian noise). Our empirical
-results confirm the paper's central findings: on clean labels ($\alpha = 0.0$),
-SmallCNN achieves $100.00 \pm 0.00\%$ training accuracy and $83.97 \pm 0.17\%$
-test accuracy (converging in $11.0 \pm 0.0$ epochs). As label corruption increases,
-test error degrades monotonically ($16.03\%$ error at $\alpha=0.0 \to 30.77\%$ at
+$\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$ and run three input-corruption
+modes (shuffled pixels, random pixels, Gaussian noise), each combined with fully
+random labels. On clean labels ($\alpha = 0.0$),
+SmallCNN achieves $100.00 \pm 0.00\%$ training accuracy and $83.97 \pm 0.21\%$
+test accuracy (exceeding $95\%$ training accuracy at epoch $11.0 \pm 0.0$). Test
+error rises monotonically with label corruption ($16.03\%$ at
+$\alpha=0.0 \to 30.77\%$ at
 $\alpha=0.2 \to 50.01\%$ at $\alpha=0.4 \to 69.44\%$ at $\alpha=0.6 \to 78.93\%$
-at $\alpha=0.8 \to 90.00\%$ at $\alpha=1.0$), while the network still fits up to
-$73.91 \pm 0.98\%$ of the training data even at $80\%$ label corruption and exhibits
-substantial optimization slowdown ($2.21\times$ slower to reach $95\%$ training
-accuracy at $\alpha=0.2$, and $2.94\times$ at $\alpha=0.4$). Furthermore, we provide
-a complete, constructive derivation and numerical verification of Theorem~1
-($p = 2n + d$), showing that finite-sample expressivity is achievable with far
-fewer parameters than modern deep architectures possess.
+at $\alpha=0.8 \to 90.00\%$ at $\alpha=1.0$), and reaching $95\%$ training
+accuracy takes $2.21\times$ longer at $\alpha=0.2$ and $2.94\times$ longer at
+$\alpha=0.4$. However, the runs at $\alpha=0.6$ and $\alpha=0.8$ did not converge
+within $40$ epochs ($88.36 \pm 1.50\%$ and $73.91 \pm 1.20\%$ training accuracy),
+and at $\alpha=1.0$ training failed completely ($10.00 \pm 0.10\%$), so this
+configuration does \emph{not} reproduce the paper's central random-label result.
+A single-seed diagnostic traces the failure to dying ReLUs in the classifier head;
+adding batch normalization there, or lowering the learning rate to $0.001$, lets
+the network fit random labels within $40$ epochs. Finally, we numerically verify
+the construction behind Theorem~1, which needs $2n + d$ parameters for a scalar
+target and $d + 11n$ in our $10$-output implementation.
 \end{abstract}
 
 \tableofcontents
@@ -151,12 +156,12 @@ Second, understanding generalization requires theoretical tools beyond
 label-independent uniform convergence bounds~\cite{goodfellow2016deep}.
 
 In this report we reproduce the core randomization experiments on
-CIFAR-10~\cite{krizhevsky2009learning} with a compute-budget-friendly
-SmallCNN and MLP-512, covering:
+CIFAR-10~\cite{krizhevsky2009learning} with a plain convolutional network
+(SmallCNN), covering:
 \begin{itemize}
   \item \textbf{E1}: Clean baseline ($\alpha = 0.0$), fully randomized labels
         ($\alpha = 1.0$), and input corruption modes (shuffled pixels, random
-        pixels, Gaussian noise).
+        pixels, Gaussian noise), the latter also with $\alpha = 1.0$.
   \item \textbf{E2}: Label corruption sweep across
         $\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$.
 \end{itemize}
@@ -191,7 +196,7 @@ $\mathbf{x} \in [0,1]^d$ where $d = 32 \times 32 \times 3 = 3{,}072$.
 Let $\mathcal{D} = \{(\mathbf{x}_i, y_i)\}_{i=1}^{n}$ be the training set
 with $y_i \in \{0,\ldots,C{-}1\}$. Given a corruption rate
 $\alpha \in [0,1]$, we construct a corrupted label set by drawing, for a
-random subset of $\lfloor \alpha n \rfloor$ indices, a replacement label
+random subset of $\mathrm{round}(\alpha n)$ indices, a replacement label
 uniformly from $\{0,\ldots,C{-}1\}$:
 \begin{equation}
   \tilde{y}_i =
@@ -201,22 +206,32 @@ uniformly from $\{0,\ldots,C{-}1\}$:
   \end{cases}
   \label{eq:corruption}
 \end{equation}
-where $|\mathcal{S}| = \lfloor \alpha n \rfloor$ and $\mathcal{S}$ is drawn
+where $|\mathcal{S}| = \mathrm{round}(\alpha n)$, and $\mathcal{S}$ is drawn
 uniformly at random (without replacement) before training. At $\alpha = 0$
 no labels are corrupted; at $\alpha = 1$ all labels are independently
-randomized.
+randomized. Because the replacement may equal the original class, the expected
+fraction of labels that actually change is $0.9\,\alpha$. The original paper
+instead corrupts each label independently with probability $\alpha$.
 
 \paragraph{Input corruption.}
 We additionally consider four input-corruption modes:
 \begin{enumerate}
   \item \textbf{True}: original CIFAR-10 pixels --- no input corruption.
   \item \textbf{Shuffled pixels}: a single fixed permutation $\pi$ of the
-        $d$ pixel positions is drawn once and applied to every image.
-  \item \textbf{Random pixels}: each pixel of each image is resampled
-        independently from $\mathrm{Uniform}([0,1])$.
-  \item \textbf{Gaussian noise}: each pixel is drawn from
-        $\mathcal{N}(0.5,\, 0.5^2)$ and clamped to $[0,1]$.
+        $d = 3{,}072$ input values (across positions and color channels) is drawn
+        once and applied to every \emph{training} image. The paper applies it to
+        both training and test images.
+  \item \textbf{Random pixels}: each value of each training image is resampled
+        independently from $\mathrm{Uniform}([0,1])$. The paper instead applies a
+        different random pixel permutation to each image.
+  \item \textbf{Gaussian noise}: each value of each training image is drawn from
+        $\mathcal{N}(0.5,\, 0.5^2)$ and clamped to $[0,1]$. The paper matches the
+        mean and variance of the original dataset.
 \end{enumerate}
+Test images are left unchanged in all modes. In our saved runs, the three
+corrupted input modes were all trained with $\alpha = 1.0$, whereas the paper
+describes them as input modifications separate from label randomization. These
+runs therefore do not test the paper's input-randomization results.
 
 %% ----------------------------------------------------------
 \subsection{Architecture}
@@ -224,8 +239,8 @@ We additionally consider four input-corruption modes:
 %% ----------------------------------------------------------
 
 \paragraph{SmallCNN.}
-Inspired by the Inception-style CNN used in the original paper but scaled
-down for our compute budget, SmallCNN consists of four convolutional blocks
+SmallCNN is a plain convolutional network without Inception modules or residual
+connections. It consists of four convolutional blocks
 with Batch Normalization (BN) followed by two fully-connected layers:
 \begin{align}
   &\text{Conv}(3 \to 64,\, 3{\times}3,\, \mathrm{pad}{=}1) \to \mathrm{BN} \to \mathrm{ReLU} \notag\\
@@ -235,26 +250,16 @@ with Batch Normalization (BN) followed by two fully-connected layers:
   &\mathrm{Flatten} \to \mathrm{Linear}(256 \cdot 8 \cdot 8,\, 256) \to \mathrm{ReLU} \to \mathrm{Linear}(256,\, 10).
   \label{eq:cnn}
 \end{align}
-Including convolutional kernels, bias vectors, Batch Normalization affine
-parameters, and linear layers, the exact trainable parameter count is:
+Including convolutional kernels (the convolutions have no bias terms), Batch
+Normalization affine parameters, and the weights and biases of the linear layers,
+the exact trainable parameter count is:
 \begin{equation}
   p_{\mathrm{CNN}} = 5{,}158{,}730 \approx 5.16 \times 10^6.
   \label{eq:cnn_params}
 \end{equation}
-
-\paragraph{MLP-512.}
-A single-hidden-layer multilayer perceptron with $512$ units:
-\begin{equation}
-  f_{\mathrm{MLP}}(\mathbf{x}) =
-    \mathbf{W}_2\, \mathrm{ReLU}(\mathbf{W}_1 \mathbf{x} + \mathbf{b}_1) + \mathbf{b}_2,
-  \label{eq:mlp}
-\end{equation}
-where $\mathbf{W}_1 \in \mathbb{R}^{512 \times 3072}$,
-$\mathbf{b}_1 \in \mathbb{R}^{512}$,
-$\mathbf{W}_2 \in \mathbb{R}^{10 \times 512}$,
-$\mathbf{b}_2 \in \mathbb{R}^{10}$, giving
-$p_{\mathrm{MLP}} = 512{\cdot}3072 + 512 + 10{\cdot}512 + 10 = 1{,}578{,}506$
-parameters.
+This is about $3.1\times$ \emph{larger} than the small Inception network the
+original paper uses on CIFAR-10 ($1{,}649{,}402$ parameters). About $81\%$ of
+SmallCNN's parameters ($4{,}194{,}560$) are in the first fully-connected layer.
 
 %% ----------------------------------------------------------
 \subsection{Theorem 1: Finite-Sample Expressivity of 2-Layer ReLU Networks}
@@ -366,14 +371,39 @@ For each training point $\mathbf{x}_i$,
 \end{proof}
 
 \begin{remark}
-  For CIFAR-10 ($d = 3{,}072$, $n = 50{,}000$), the theorem gives
-  $p = 2 \times 50{,}000 + 3{,}072 = 103{,}072$ parameters. Both SmallCNN
-  ($5{,}158{,}730$ parameters) and MLP-512 ($1{,}578{,}506$ parameters) far
-  exceed this theoretical interpolation threshold.
-  We implemented this constructive proof in \texttt{src/constructive.py} with GPU-accelerated double-precision linear algebra (\texttt{torch.linalg.solve} on CUDA).
-  Running on actual CIFAR-10 images for $n \in \{100, 500, 1{,}000, 2{,}000\}$, the constructed 2-layer network achieves strictly $100.0\%$ training accuracy with machine-level solver residuals ($2.65\times 10^{-10}$ for $n=100$, $3.16\times 10^{-6}$ for $n=1{,}000$, and $1.51\times 10^{-5}$ for $n=2{,}000$), while exhibiting purely random-chance generalization on clean test images ($10.90\%$ for $n=1{,}000$).
-  This cleanly proves in practice that achieving zero training error with a low-complexity parameter budget ($p = 2n + d$) provides zero guarantee of generalization.
+  For a scalar target on CIFAR-10 ($d = 3{,}072$, $n = 50{,}000$), the theorem
+  gives $p = 2 \times 50{,}000 + 3{,}072 = 103{,}072$ parameters, which SmallCNN
+  ($5{,}158{,}730$ parameters) far exceeds.
+  We implemented the construction in \texttt{src/constructive.py} with
+  double-precision linear algebra (\texttt{torch.linalg.solve}, run on CUDA). Our
+  implementation fits one-hot targets with $10$ outputs: the direction
+  $\mathbf{a}$ and the biases are shared, but the output weights form an
+  $n \times 10$ matrix, so it has $d + n + 10n = d + 11n$ parameters
+  (\Cref{tab:constructive}). The $2n + d$ value printed by the script is the count
+  for the scalar-target theorem, not for this implementation.
+  On real CIFAR-10 images (seed $42$), the network reaches $100.0\%$ training
+  accuracy for every tested $n$, while accuracy on the first $1{,}000$ clean test
+  images stays near the $10\%$ chance level. Fitting the training set therefore
+  gives no guarantee of generalization.
 \end{remark}
+
+\begin{table}[h]
+  \centering
+  \caption{Constructive network on the first $n$ CIFAR-10 training images (single
+  run, seed $42$). Test accuracy uses the first $1{,}000$ test images.}
+  \label{tab:constructive}
+  \small
+  \begin{tabular}{rrrrrr}
+    \toprule
+    $n$ & $2n+d$ (scalar) & $d+11n$ (ours) & Residual & Train Acc (\%) & Test Acc (\%) \\
+    \midrule
+    $100$     & $3{,}272$ & $4{,}172$  & $2.32 \times 10^{-10}$ & $100.0$ & $10.00$ \\
+    $500$     & $4{,}072$ & $8{,}572$  & $6.18 \times 10^{-7}$  & $100.0$ & $11.10$ \\
+    $1{,}000$ & $5{,}072$ & $14{,}072$ & $3.16 \times 10^{-6}$  & $100.0$ & $10.90$ \\
+    $2{,}000$ & $7{,}072$ & $25{,}072$ & $1.51 \times 10^{-5}$  & $100.0$ & $12.10$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 %% ============================================================
 \section{Experimental Setup}
@@ -404,11 +434,12 @@ For each training point $\mathbf{x}_i$,
     Learning rate      & 0.01 (constant schedule) \\
     Batch size         & 128 (full dataset held in memory) \\
     Epochs             & 40 (smoke-test: 1) \\
-    Architecture       & SmallCNN ($5{,}158{,}730$ params), MLP-512 ($1{,}578{,}506$ params) \\
+    Architecture       & SmallCNN ($5{,}158{,}730$ params) \\
     Seeds              & 42, 123, 456 \\
     Label corruption $\alpha$ & 0.0, 0.2, 0.4, 0.6, 0.8, 1.0 \\
-    Input modes        & \texttt{true}, \texttt{shuffled\_pixels},
-                         \texttt{random\_pixels}, \texttt{gaussian\_noise} \\
+    Input modes        & \texttt{true} (all $\alpha$); \texttt{shuffled\_pixels},
+                         \texttt{random\_pixels}, \\
+                       & \texttt{gaussian\_noise} ($\alpha = 1.0$ only) \\
     Augmentation       & None (disabled for E1, E2) \\
     Weight decay       & 0.0 (disabled for E1, E2) \\
     \midrule
@@ -420,21 +451,29 @@ For each training point $\mathbf{x}_i$,
 
 \subsection{Deviations from the Original Paper}
 
-We document three intentional deviations from Zhang et al.~\cite{zhang2017understanding}:
+Our setup deviates from Zhang et al.~\cite{zhang2017understanding} as follows:
 
 \begin{enumerate}
-  \item \textbf{Architecture.} The original paper uses an Inception-V3-style
-        CNN ($\approx 23 \times 10^6$ parameters) and AlexNet on CIFAR-10 and
-        ImageNet. We use SmallCNN ($5{,}158{,}730$ parameters) on CIFAR-10 for
-        compute budget reasons; Theorem~\ref{thm:representation} guarantees both
-        exceed the $103{,}072$-parameter interpolation threshold.
-  \item \textbf{Epochs and Learning Rate Schedule.} The original paper trains
-        for $300+$ epochs with learning rate decay until complete convergence even
-        at $\alpha = 1.0$. We train for $40$ epochs with a constant learning rate
-        of $0.01$ due to compute constraints and report the convergence epoch
-        (first epoch with training accuracy $> 95\%$) to measure slowdown.
+  \item \textbf{Architecture.} On CIFAR-10 the original paper uses a small
+        Inception network ($1{,}649{,}402$ parameters), a small AlexNet, and MLPs;
+        Inception~V3 is used only on ImageNet. We use SmallCNN
+        ($5{,}158{,}730$ parameters), which is larger than the small Inception
+        network and has a different structure.
+  \item \textbf{Epochs and Learning Rate Schedule.} The original paper starts
+        at a learning rate of $0.1$ (small Inception) or $0.01$ (small AlexNet and
+        MLPs), multiplies it by $0.95$ after every epoch, and reports test error
+        after convergence. We train for $40$ epochs with a constant learning rate
+        of $0.01$ and report the first epoch with training accuracy $> 95\%$ to
+        measure slowdown. Not all of our runs converge in this budget.
+  \item \textbf{Preprocessing.} The original paper center-crops images to
+        $28 \times 28$ and whitens each image. We use the full $32 \times 32$
+        images scaled to $[0,1]$.
+  \item \textbf{Corruption procedures.} Label sampling and all three corrupted
+        input modes differ as described in \Cref{sec:problem}.
+  \item \textbf{Training accuracy.} We record it as a running average over the
+        mini-batches of each epoch, while the weights are being updated.
   \item \textbf{In-Memory Batching.} Rather than disk-streaming data loaders,
-        we load the normalized CIFAR-10 tensors directly into device memory with
+        we load the CIFAR-10 tensors directly into device memory with
         a fixed batch size of $128$ and deterministic seed shuffling.
 \end{enumerate}
 
@@ -453,7 +492,7 @@ We document three intentional deviations from Zhang et al.~\cite{zhang2017unders
 
 \subsection{Quantitative Results}
 
-\Cref{tab:results} summarizes the final training accuracy, test accuracy, test error, and convergence speed (epochs required to reach $>95\%$ training accuracy) for each experimental condition, reported as $\text{mean} \pm \text{std}$ across three independent random seeds ($42, 123, 456$).
+\Cref{tab:results} summarizes the final training accuracy, test accuracy, test error, and convergence speed (epochs required to reach $>95\%$ training accuracy) for each experimental condition, reported as mean $\pm$ sample standard deviation across three independent random seeds ($42, 123, 456$).
 
 \begin{table}[h]
   \centering
@@ -461,30 +500,39 @@ We document three intentional deviations from Zhang et al.~\cite{zhang2017unders
     Empirical reproduction results on CIFAR-10 across three random seeds ($42, 123, 456$).
     All runs use SmallCNN ($5{,}158{,}730$ parameters) trained for $40$ epochs with SGD (momentum $0.9$, learning rate $0.01$, batch size $128$, no weight decay, no data augmentation).
     Conv.\ Epoch indicates the first epoch at which training accuracy exceeds $95\%$.
+    Values are final-epoch mean $\pm$ sample standard deviation. The $\alpha = 0.6$
+    and $0.8$ runs had not converged, and all $\alpha = 1.0$ runs failed to train
+    (see \Cref{sec:dying_relu}).
   }
   \label{tab:results}
-  \small
+  \setlength{\tabcolsep}{4.5pt}
+  \resizebox{\textwidth}{!}{%
   \begin{tabular}{llrrrr}
     \toprule
     \textbf{Experiment} & \textbf{Condition} & \textbf{Train Acc (\%)} & \textbf{Test Acc (\%)} & \textbf{Test Error (\%)} & \textbf{Conv.\ Epoch} \\
     \midrule
-    E1 -- True Baseline & $\alpha = 0.0$ (clean)    & $100.00 \pm 0.00$ & $83.97 \pm 0.17$ & $16.03 \pm 0.17$ & $11.0 \pm 0.0$ \\
-    E2 -- Corruption Sweep & $\alpha = 0.2$          & $99.97 \pm 0.04$  & $69.23 \pm 0.37$ & $30.77 \pm 0.37$ & $24.3 \pm 0.5$ \\
-    E2 -- Corruption Sweep & $\alpha = 0.4$          & $98.33 \pm 0.64$  & $49.99 \pm 0.87$ & $50.01 \pm 0.87$ & $32.3 \pm 1.0$ \\
-    E2 -- Corruption Sweep & $\alpha = 0.6$          & $88.36 \pm 1.22$  & $30.56 \pm 0.75$ & $69.44 \pm 0.75$ & N/A ($>40$) \\
-    E2 -- Corruption Sweep & $\alpha = 0.8$          & $73.91 \pm 0.98$  & $21.07 \pm 1.17$ & $78.93 \pm 1.17$ & N/A ($>40$) \\
-    E1 -- Random Labels & $\alpha = 1.0$ (100\% rand) & $10.00 \pm 0.08$  & $10.00 \pm 0.00$ & $90.00 \pm 0.00$ & N/A ($>40$) \\
+    E1 -- True Baseline       & $\alpha = 0.0$ (clean)          & $100.00 \pm 0.00$ & $83.97 \pm 0.21$ & $16.03 \pm 0.21$ & $11.0 \pm 0.0$ \\
+    E2 -- Corruption Sweep    & $\alpha = 0.2$                  & $99.97 \pm 0.04$  & $69.23 \pm 0.46$ & $30.77 \pm 0.46$ & $24.3 \pm 0.6$ \\
+    E2 -- Corruption Sweep    & $\alpha = 0.4$                  & $98.33 \pm 0.79$  & $49.99 \pm 1.06$ & $50.01 \pm 1.06$ & $32.3 \pm 1.2$ \\
+    E2 -- Corruption Sweep    & $\alpha = 0.6$                  & $88.36 \pm 1.50$  & $30.56 \pm 0.92$ & $69.44 \pm 0.92$ & N/A ($>40$) \\
+    E2 -- Corruption Sweep    & $\alpha = 0.8$                  & $73.91 \pm 1.20$  & $21.07 \pm 1.44$ & $78.93 \pm 1.44$ & N/A ($>40$) \\
+    E1 -- Random Labels       & $\alpha = 1.0$ (100\% rand)     & $10.00 \pm 0.10$  & $10.00 \pm 0.00$ & $90.00 \pm 0.00$ & N/A ($>40$) \\
     \midrule
-    E1 -- Input Randomization & Shuffled Pixels ($\alpha=1.0$) & $10.00 \pm 0.08$ & $10.00 \pm 0.00$ & $90.00 \pm 0.00$ & N/A ($>40$) \\
-    E1 -- Input Randomization & Random Pixels ($\alpha=1.0$)   & $10.00 \pm 0.08$ & $9.99 \pm 0.01$  & $90.01 \pm 0.01$ & N/A ($>40$) \\
-    E1 -- Input Randomization & Gaussian Noise ($\alpha=1.0$)  & $10.00 \pm 0.08$ & $10.05 \pm 0.06$ & $89.95 \pm 0.06$ & N/A ($>40$) \\
+    E1 -- Input Randomization & Shuffled Pixels ($\alpha=1.0$)  & $10.00 \pm 0.10$  & $10.00 \pm 0.00$ & $90.00 \pm 0.00$ & N/A ($>40$) \\
+    E1 -- Input Randomization & Random Pixels ($\alpha=1.0$)    & $10.00 \pm 0.10$  & $9.99 \pm 0.01$  & $90.01 \pm 0.01$ & N/A ($>40$) \\
+    E1 -- Input Randomization & Gaussian Noise ($\alpha=1.0$)   & $10.00 \pm 0.10$  & $10.05 \pm 0.07$ & $89.95 \pm 0.07$ & N/A ($>40$) \\
     \bottomrule
-  \end{tabular}
+  \end{tabular}%
+  }
 \end{table}
 
 \subsection{Learning Curves and Empirical Visualizations}
 
-\Cref{fig:curves} shows the empirical learning curves (training and test accuracy across $40$ epochs) for the label corruption sweep $\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$, with shaded bands representing $\pm 1\,\text{std}$ across three random seeds.
+\Cref{fig:curves} shows the empirical learning curves (training and test accuracy across $40$ epochs) for the label corruption sweep $\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$ over three random seeds.
+The figure files in this section were produced by plotting code that is not in the
+repository: \texttt{src/plot.py} does not regenerate them in this form, and the
+definition of their error bands has not been verified. \Cref{tab:results} is the
+reference for all numerical values.
 
 \begin{figure}[h]
   \centering
@@ -500,7 +548,7 @@ We document three intentional deviations from Zhang et al.~\cite{zhang2017unders
   \caption{%
     Empirical learning curves on CIFAR-10 with SmallCNN for label corruption rates $\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$.
     Left: training accuracy on corrupted labels. Right: generalization test accuracy on clean evaluation data.
-    Solid curves and shaded regions denote the mean $\pm 1\,\text{std}$ over three seeds ($42, 123, 456$).
+    Runs use three seeds ($42, 123, 456$).
   }
   \label{fig:curves}
 \end{figure}
@@ -537,58 +585,87 @@ We document three intentional deviations from Zhang et al.~\cite{zhang2017unders
     \label{fig:slowdown}
   \end{subfigure}
   \caption{%
-    Reproducing Section~2 of Zhang et al.~\cite{zhang2017understanding}.
-    (a)~Test error increases smoothly and monotonically with label corruption, showing no sudden breakdown threshold.
-    (b)~Optimization slowdown factor (ratio of epochs required to reach $95\%$ training accuracy relative to clean baseline) under increasing label noise.
+    Counterparts of Figure~1(c) and 1(b) of Zhang et al.~\cite{zhang2017understanding}.
+    (a)~Test error increases monotonically with label corruption; the points at $\alpha = 0.6$ and $0.8$ come from non-converged runs and the point at $\alpha = 1.0$ from failed runs.
+    (b)~Slowdown factor (ratio of epochs required to reach $95\%$ training accuracy relative to the clean baseline), shown only for $\alpha \le 0.4$, where the threshold was reached.
   }
   \label{fig:sweeps}
 \end{figure}
 
+\subsection{Failure at $\alpha = 1.0$: Dying ReLUs}
+\label{sec:dying_relu}
+
+In all saved runs with $\alpha = 1.0$, including the three input-corruption modes, training accuracy stays at $10.00 \pm 0.10\%$ and the training loss ends at $2.3028 \approx \ln 10$. This contradicts the original paper, where networks fit random labels.
+
+We re-ran the configuration with true pixels and seed $42$ using \texttt{src/diagnose\_dying\_relu.py}, and counted a unit of the $256$-unit classifier-head ReLU as dead if it output zero on all $512$ probe images. The dead fraction was $62\%$ after $10$ SGD steps, $96\%$ after $41$ steps, and $100\%$ at the end of epoch~1 ($391$ steps); in epochs 2--5 at least $255$ of the $256$ units remained dead. With the head inactive, the logits no longer depend on the input, essentially no gradient reaches the earlier layers, and the loss stays at $\ln 10$. \Cref{tab:diag} shows the effect of single changes to the configuration.
+
+\begin{table}[h]
+  \centering
+  \caption{Diagnostic runs at $\alpha = 1.0$, true pixels, seed $42$ only, at most $60$ epochs; a run stops once training accuracy exceeds $99\%$.}
+  \label{tab:diag}
+  \small
+  \begin{tabular}{lrrr}
+    \toprule
+    \textbf{Change from our configuration} & \textbf{Epoch} & \textbf{Train Acc (\%)} & \textbf{Dead head units (\%)} \\
+    \midrule
+    None                                                      & $5$  & $9.8$  & $99.6$ \\
+    \texttt{BatchNorm1d(256)} before the head ReLU            & $14$ & $99.7$ & not measured \\
+    Learning rate $0.001$                                     & $27$ & $99.9$ & $23.8$ \\
+    Per-image whitening                                       & $60$ & $15.2$ & $89.5$ \\
+    Whitening, learning rate $0.1$, decay $0.95$ per epoch    & $60$ & $68.2$ & $63.7$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Batch normalization in the head, or a learning rate of $0.001$, therefore allows SmallCNN to fit random labels within the $40$-epoch budget, so the budget alone does not explain the failure. These results come from one seed; we have not measured their effect at other values of $\alpha$ or on the input-corruption modes, and the results in \Cref{tab:results} were produced \emph{without} either change. That the other seeds and input modes failed for the same reason is an inference from their matching losses and nearly identical training-accuracy curves (within $0.22$ percentage points for each seed).
+
 \subsection{Discussion}
 
-We connect our empirical observations directly to the theoretical claims of Zhang et al.~\cite{zhang2017understanding}:
+We compare our observations with the claims of Zhang et al.~\cite{zhang2017understanding}:
 
 \paragraph{Monotone Degradation of Generalization.}
-As shown in \Cref{tab:results} and \Cref{fig:corruption_sweep}, increasing the label corruption rate $\alpha$ causes a steady, strictly monotonic degradation in generalization accuracy: from $83.97 \pm 0.17\%$ test accuracy on clean data ($\alpha=0.0$), to $69.23 \pm 0.37\%$ at $\alpha=0.2$, $49.99 \pm 0.87\%$ at $\alpha=0.4$, $30.56 \pm 0.75\%$ at $\alpha=0.6$, $21.07 \pm 1.17\%$ at $\alpha=0.8$, and random chance ($10.00 \pm 0.00\%$) at $\alpha=1.0$.
-Notably, even when $80\%$ of all training labels are purely random ($\alpha=0.8$), SmallCNN memorizes $73.91 \pm 0.98\%$ of the noisy training labels while simultaneously extracting enough remaining signal from the $20\%$ clean labels to achieve $21.07\%$ test accuracy (more than double the $10\%$ random baseline). This directly confirms Figure~1(c) of Zhang et al., showing that deep networks capture coherent signal while brute-force memorizing label noise.
+As shown in \Cref{tab:results} and \Cref{fig:corruption_sweep}, test accuracy falls monotonically as the label corruption rate $\alpha$ increases: from $83.97 \pm 0.21\%$ on clean data ($\alpha=0.0$), to $69.23 \pm 0.46\%$ at $\alpha=0.2$, $49.99 \pm 1.06\%$ at $\alpha=0.4$, $30.56 \pm 0.92\%$ at $\alpha=0.6$, $21.07 \pm 1.44\%$ at $\alpha=0.8$, and chance level ($10.00 \pm 0.00\%$) at $\alpha=1.0$.
+At $\alpha=0.8$, SmallCNN fits $73.91 \pm 1.20\%$ of the noisy training labels and still reaches $21.07 \pm 1.44\%$ test accuracy, above the $10\%$ chance level.
+The trend agrees with Figure~1(c) of the original paper up to $\alpha = 0.4$, but the comparison is limited beyond that: the paper reports test error after the networks fit the training set perfectly, whereas our $\alpha=0.6$ and $0.8$ runs had not converged within $40$ epochs, and our $\alpha=1.0$ runs did not train at all.
 
-\paragraph{Convergence Slowdown and Budget Limitation at $\alpha = 1.0$.}
-Our results in \Cref{tab:results} and \Cref{fig:slowdown} confirm the convergence slowdown reported in Figure~1(b) of the original paper: the clean baseline reaches $95\%$ training accuracy in $11.0 \pm 0.0$ epochs, whereas $\alpha=0.2$ requires $24.3 \pm 0.5$ epochs ($2.21\times$ slowdown) and $\alpha=0.4$ requires $32.3 \pm 1.0$ epochs ($2.94\times$ slowdown).
-At $\alpha = 1.0$ (and the $\alpha = 1.0$ input-randomization runs), training accuracy remains at the $10.00 \pm 0.08\%$ symmetry plateau within the $40$-epoch budget with constant learning rate $0.01$. This deviation from the original paper's eventual $100\%$ training accuracy at $\alpha = 1.0$ is explained by our shorter $40$-epoch budget (versus $300+$ epochs with learning-rate annealing in Zhang et al.): when zero semantic gradient signal is present, SGD requires substantially more iterations to break initial symmetry before entering the memorization phase.
+\paragraph{Convergence Slowdown.}
+The clean baseline first exceeds $95\%$ training accuracy at epoch $11.0 \pm 0.0$, compared with $24.3 \pm 0.6$ at $\alpha=0.2$ ($2.21\times$ slowdown) and $32.3 \pm 1.2$ at $\alpha=0.4$ ($2.94\times$ slowdown) (\Cref{fig:slowdown}). This is consistent with the slowdown in Figure~1(b) of the original paper, but we cannot measure it for $\alpha \ge 0.6$.
 
 \paragraph{Finite-Sample Expressivity vs.\ Generalization.}
-Our constructive proof of Theorem~\ref{thm:representation} implemented in \texttt{src/constructive.py} with GPU-accelerated double-precision linear algebra (\texttt{torch.linalg.solve} on CUDA) verified on actual CIFAR-10 images that a 2-layer ReLU network with only $p = 2n + d$ parameters ($3{,}272$ for $n=100$, $5{,}072$ for $n=1{,}000$, and $7{,}072$ for $n=2{,}000$) achieves strictly $100.0\%$ training accuracy with negligible solver residuals ($10^{-10}$ to $10^{-5}$), while yielding $10.90\%$ test accuracy on unseen clean test data.
-SmallCNN contains $5{,}158{,}730$ parameters --- approximately $50\times$ above the theoretical $103{,}072$ interpolation threshold for the full CIFAR-10 dataset ($n=50{,}000, d=3{,}072$).
-Because the exact same architecture achieves $83.97\%$ test accuracy without explicit regularizers on clean data yet memorizes up to $98.33\%$--$99.97\%$ of partially corrupted datasets, label-independent capacity bounds (VC dimension, Rademacher complexity) cannot explain deep learning generalization.
+The construction in \texttt{src/constructive.py} reaches $100.0\%$ training accuracy on real CIFAR-10 images for $n$ up to $2{,}000$ with $d + 11n$ parameters ($4{,}172$ for $n=100$, $14{,}072$ for $n=1{,}000$, and $25{,}072$ for $n=2{,}000$), with solver residuals between $10^{-10}$ and $10^{-5}$ and test accuracy between $10.00\%$ and $12.10\%$ (\Cref{tab:constructive}).
+For the full training set, SmallCNN's $5{,}158{,}730$ parameters are about $50\times$ the scalar-target count $2n + d = 103{,}072$ and about $9\times$ the $10$-output count $d + 11n = 553{,}072$.
+Such capacity does not by itself imply that SGD will find a memorizing solution, as the $\alpha = 1.0$ runs show. The same architecture reaches $83.97 \pm 0.21\%$ test accuracy on clean labels and fits $99.97 \pm 0.04\%$ and $98.33 \pm 0.79\%$ of the training labels at $\alpha = 0.2$ and $0.4$, with much lower test accuracy, in line with the paper's argument that label-independent capacity measures cannot explain generalization.
 
-\paragraph{Analysis of Optimization Dynamics and Experimental Limitations.}
-We openly document the core operational distinction between mathematical capacity and empirical optimization dynamics in our experiments:
-\begin{enumerate}
-  \item \emph{Empirical Verification of Capacity:} Our GPU constructive solver verifies Theorem~1 directly: neural networks with $2n+d$ parameters possess global minima achieving exact $100\%$ memorization for arbitrary label assignments.
-  \item \emph{Empirical Verification on Noise Subsets:} On a 1,000-sample subset of CIFAR-10 with 100\% random labels, training SmallCNN with Adam reached strictly $100.0\%$ memorization within 60 epochs (from $10\%$ at epoch~1 to $58.6\%$ at epoch~30, $99.8\%$ at epoch~50, and $100.0\%$ at epoch~60).
-  \item \emph{Limitation of Fixed 40-Epoch SGD on 50k Pure Noise:} On the full 50,000 dataset with $\alpha = 1.0$, standard SGD ($lr=0.01$) without momentum adjustments or an extended schedule requires hundreds of epochs (as in Zhang et al., who ran up to 300+ epochs with learning-rate drops) to break symmetry. In our 40-epoch runs, the network remained on the initial saddle/symmetry plateau ($10.0\%$ accuracy), clearly delineating the boundary between what SGD discovers within a limited epoch budget and the network's asymptotic representational capacity.
-\end{enumerate}
+\paragraph{Limitations.}
+\begin{itemize}
+  \item The saved runs do not reproduce the fitting of fully random labels, and do not test the input-randomization claims.
+  \item The $\alpha = 0.6$ and $0.8$ runs did not converge within $40$ epochs.
+  \item The dying-ReLU diagnosis rests on single-seed runs.
+  \item We ran no experiments with explicit regularizers, and report no MLP results.
+\end{itemize}
 
 %% ============================================================
 \section{Conclusion}
 \label{sec:conclusion}
 %% ============================================================
 
-We reproduced the core randomization and label-corruption experiments of
+We partially reproduced the randomization and label-corruption experiments of
 Zhang et al.~\cite{zhang2017understanding} on CIFAR-10 across three random
 seeds ($42, 123, 456$) using SmallCNN ($5{,}158{,}730$ parameters) without
-weight decay, dropout, or data augmentation. Our results confirm that
-standard deep networks generalize well on clean data ($83.97 \pm 0.17\%$ test
-accuracy) while simultaneously memorizing heavily corrupted labels (up to
-$73.91 \pm 0.98\%$ training accuracy at $\alpha = 0.8$), accompanied by a
-smooth degradation in test accuracy and a $2.21\times$--$2.94\times$
-convergence slowdown under moderate label noise.
+weight decay, dropout, or data augmentation. The network generalizes well on
+clean data ($83.97 \pm 0.21\%$ test accuracy), fits $98.33 \pm 0.79\%$ of the
+training labels at $\alpha = 0.4$, and shows a monotone loss of test accuracy and
+a $2.21\times$--$2.94\times$ convergence slowdown for $\alpha = 0.2$ and $0.4$.
+It did not converge at $\alpha = 0.6$ and $0.8$, and it failed to fit fully random
+labels because the ReLU units of its classifier head died in the first epoch
+(diagnosed on one seed). Single-seed runs with head batch normalization or a lower
+learning rate did fit random labels; confirming this across seeds and values of
+$\alpha$ is the next step.
 
-Together with our constructive proof and numerical verification of Theorem~1
-($p = 2n + d = 103{,}072$ parameters for CIFAR-10), these findings confirm that
-network parameter count and explicit regularization do not explain why deep
-networks generalize. Instead, generalization emerges from the implicit bias of
-stochastic gradient optimization interacting with structured real-world data.
+We also verified the construction behind Theorem~1 numerically ($2n + d$
+parameters for a scalar target, $d + 11n$ in our $10$-output implementation).
+A network's capacity to memorize does not guarantee that a given optimizer
+configuration will realize it, nor that the resulting solution generalizes.
 
 %% ============================================================
 \section*{Contributions}
@@ -611,16 +688,21 @@ In accordance with course policy, AI coding and writing assistants (Google Gemin
 \label{sec:code}
 %% ============================================================
 
-All source code, scripts, and instructions required to reproduce every
-experiment in this report are available at:
+The source code and instructions for the training runs, the dying-ReLU
+diagnostics and the Theorem~1 construction are available at the address below
+(the code that drew the figures is not included):
 
 \begin{center}
   \url{https://github.com/emirhannkilic/rethinking-generalization-dl}
 \end{center}
 
-Each experimental condition can be run with a single command, e.g.:
+The reported conditions correspond to the following commands (the second also
+runs $\alpha = 0.1$, which is not reported):
 \begin{verbatim}
-  python -m src.run_experiments --seeds 42 123 456
+  python -m src.train --mode randomization --seeds 42 123 456 --epochs 40
+  python -m src.train --mode corruption_sweep --seeds 42 123 456 --epochs 40
+  python -m src.constructive --device cuda --n 1000 --use-cifar
+  python -m src.diagnose_dying_relu
 \end{verbatim}
 A smoke-test mode (\texttt{--smoke-test}) reduces the dataset to $500$ samples and
 $1$~epoch for quick verification. Full setup instructions for Windows and macOS
