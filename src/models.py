@@ -33,16 +33,24 @@ class SmallCNN(nn.Module):
         Block 2:  Conv(64→128, 3×3, pad=1) → BatchNorm2d → ReLU → MaxPool(2)
         Block 3:  Conv(128→256,3×3, pad=1) → BatchNorm2d → ReLU
         Block 4:  Conv(256→256,3×3, pad=1) → BatchNorm2d → ReLU → MaxPool(2)
-        Head:     Flatten → Linear(256·8·8, 256) → ReLU → Linear(256, 10)
+        Head:     Flatten → Linear(256·8·8, 256) → BatchNorm1d(256) → ReLU
+                  → Linear(256, 10)
 
     After two 2×2 MaxPool operations on 32×32 images, the spatial size is 8×8.
+
+    The head BatchNorm keeps the 256 head ReLU units from all dying in the first
+    epoch, which otherwise stops training on random labels
+    (see ``diagnose_dying_relu.py``).
     """
 
-    def __init__(self, dropout: float = 0.0) -> None:
+    def __init__(self, dropout: float = 0.0, head_bn: bool = True) -> None:
         """
         Args:
             dropout: Dropout probability applied before the final linear layer.
                      Set to 0.0 (default) to disable, matching E1/E2 protocol.
+            head_bn: Put ``BatchNorm1d(256)`` before the head ReLU (default).
+                     False gives the earlier architecture, used by the saved
+                     ``cnn_*.json`` runs.
         """
         super().__init__()
 
@@ -78,13 +86,20 @@ class SmallCNN(nn.Module):
 
         # Classification head
         self.dropout = nn.Dropout(p=dropout)
+        norm = [nn.BatchNorm1d(256)] if head_bn else []
         self.classifier = nn.Sequential(
             nn.Flatten(),
             nn.Linear(256 * 8 * 8, 256),
+            *norm,
             nn.ReLU(inplace=True),
             self.dropout,
             nn.Linear(256, 10),
         )
+
+    @property
+    def head_relu(self) -> nn.Module:
+        """The ReLU of the classifier head (used to count dead units)."""
+        return next(m for m in self.classifier if isinstance(m, nn.ReLU))
 
     # ---------------------------------------------------------------------- #
 

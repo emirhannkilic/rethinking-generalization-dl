@@ -6,6 +6,7 @@ seeds for key metrics, and prints a formatted summary table.
 
 Usage:
     python -m src.evaluate --results-dir results/ --pattern "cnn_true*.json"
+    python -m src.evaluate --e3 --latex report/e3_table.tex
 """
 
 from __future__ import annotations
@@ -13,8 +14,9 @@ from __future__ import annotations
 import argparse
 import statistics
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+from src.train import E3_ROWS, E3_SEEDS
 from src.utils import load_results
 
 
@@ -173,6 +175,176 @@ def print_summary_table(stats: Dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# E3: explicit regularizers
+# ---------------------------------------------------------------------------
+
+# Settings that must be identical in every E3 run, including rows 1 and 5.
+E3_SHARED_KEYS = (
+    "epochs", "lr", "batch_size", "model_type", "input_mode", "head_bn", "dropout",
+)
+
+# Final-epoch values reported per row.
+E3_METRICS = ("train_acc", "test_acc", "train_loss", "test_loss", "dead_relu_frac")
+
+
+def load_e3_runs(
+    results_dir: str | Path,
+    seeds: List[int] = E3_SEEDS,
+) -> List[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
+    """Load the ``e3_*.json`` files and group them by row of the E3 matrix.
+
+    Smoke-test files are ignored.
+
+    Args:
+        results_dir: Directory containing the ``e3_*.json`` files.
+        seeds:       Seeds every row must have, exactly once each.
+
+    Returns:
+        One ``(row_definition, runs_sorted_by_seed)`` pair per row, in table order.
+
+    Raises:
+        FileNotFoundError: If no E3 result files exist.
+        ValueError: If a row is incomplete or duplicated, a file matches no row,
+            or the runs do not share the settings in :data:`E3_SHARED_KEYS`.
+    """
+    results_dir = Path(results_dir)
+    runs = [load_results(fp) for fp in sorted(results_dir.glob("e3_*.json"))]
+    runs = [r for r in runs if not r["config"].get("smoke_test")]
+    if not runs:
+        raise FileNotFoundError(f"No E3 result files in '{results_dir}'")
+
+    for key in E3_SHARED_KEYS:
+        values = {r["config"][key] for r in runs}
+        if len(values) > 1:
+            raise ValueError(f"E3 runs differ in '{key}': {sorted(values, key=str)}")
+    for r in runs:
+        if len(r["train_acc"]) != r["config"]["epochs"]:
+            raise ValueError(f"{r['run_id']} has an incomplete history")
+
+    fields = ("label_corruption", "augment", "weight_decay")
+    grouped: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = []
+    for row in E3_ROWS:
+        group = sorted(
+            (r for r in runs if all(r["config"][f] == row[f] for f in fields)),
+            key=lambda r: r["config"]["seed"],
+        )
+        found = [r["config"]["seed"] for r in group]
+        if found != sorted(seeds):
+            raise ValueError(
+                f"E3 row {row['row']}: expected seeds {sorted(seeds)}, found {found}"
+            )
+        grouped.append((row, group))
+
+    unmatched = len(runs) - sum(len(group) for _, group in grouped)
+    if unmatched:
+        raise ValueError(f"{unmatched} E3 file(s) match no row of the matrix")
+    return grouped
+
+
+def e3_seed_values(runs: List[Dict[str, Any]]) -> Dict[str, List[float]]:
+    """Per-seed values of one E3 row: final-epoch metrics and last-10-epoch means."""
+    values = {metric: [r[metric][-1] for r in runs] for metric in E3_METRICS}
+    for metric in ("train_acc", "test_acc"):
+        values[f"{metric}_last10"] = [statistics.mean(r[metric][-10:]) for r in runs]
+    return values
+
+
+def aggregate_e3(
+    results_dir: str | Path,
+    seeds: List[int] = E3_SEEDS,
+) -> List[Dict[str, Any]]:
+    """Mean and sample std over seeds for each row of the E3 matrix.
+
+    The headline values are those of the final epoch; no epoch is selected on the
+    test set.  ``train_acc_last10`` and ``test_acc_last10`` additionally average
+    each run's accuracy over its last ten epochs, to show how much a row depends
+    on where training stopped.  Smoke-test files are ignored.
+
+    Args:
+        results_dir: Directory containing the ``e3_*.json`` files.
+        seeds:       Seeds every row must have, exactly once each.
+
+    Returns:
+        One dict per row, in table order: the row definition, ``epochs``,
+        ``<metric>_mean`` / ``<metric>_std`` for every metric returned by
+        :func:`e3_seed_values`, and ``fit_epochs`` (per seed, the first epoch
+        with train accuracy above 99 %, or ``None``).
+
+    Raises:
+        FileNotFoundError, ValueError: See :func:`load_e3_runs`.
+    """
+    rows: List[Dict[str, Any]] = []
+    for row, group in load_e3_runs(results_dir, seeds):
+        entry: Dict[str, Any] = {**row, "epochs": group[0]["config"]["epochs"]}
+        for metric, per_seed in e3_seed_values(group).items():
+            entry[f"{metric}_mean"] = statistics.mean(per_seed)
+            entry[f"{metric}_std"] = statistics.stdev(per_seed) if len(per_seed) > 1 else 0.0
+        entry["fit_epochs"] = [
+            next((ep for ep, acc in zip(r["epochs"], r["train_acc"]) if acc > 0.99), None)
+            for r in group
+        ]
+        rows.append(entry)
+    return rows
+
+
+def _fit_range(fit_epochs: List[Optional[int]]) -> str:
+    """Range over seeds of the first epoch with > 99 % train accuracy."""
+    reached = [e for e in fit_epochs if e is not None]
+    if not reached:
+        return "not reached"
+    low, high = min(reached), max(reached)
+    text = str(low) if low == high else f"{low}-{high}"
+    if len(reached) < len(fit_epochs):
+        text += f" ({len(reached)}/{len(fit_epochs)} seeds)"
+    return text
+
+
+def print_e3_table(rows: List[Dict[str, Any]]) -> None:
+    """Print the E3 table (percentages, mean ± sample std)."""
+    def pct(r: Dict[str, Any], metric: str) -> str:
+        return f"{100 * r[metric + '_mean']:6.2f} ± {100 * r[metric + '_std']:.2f}"
+
+    print(f"{'Row':<4}{'alpha':<7}{'aug':<5}{'wd':<8}{'Train acc %':<16}"
+          f"{'Test acc %':<16}{'Last-10 test %':<16}{'Dead ReLU %':<16}{'>99% at epoch'}")
+    for r in rows:
+        print(
+            f"{r['row']:<4}{r['label_corruption']:<7.1f}"
+            f"{'on' if r['augment'] else 'off':<5}{r['weight_decay']:<8g}"
+            f"{pct(r, 'train_acc'):<16}{pct(r, 'test_acc'):<16}"
+            f"{pct(r, 'test_acc_last10'):<16}"
+            f"{pct(r, 'dead_relu_frac'):<16}{_fit_range(r['fit_epochs'])}"
+        )
+
+
+def e3_latex_table(rows: List[Dict[str, Any]]) -> str:
+    """LaTeX ``tabular`` of the E3 results, for ``\\input`` in the report."""
+    def pct(r: Dict[str, Any], metric: str) -> str:
+        return f"${100 * r[metric + '_mean']:.2f} \\pm {100 * r[metric + '_std']:.2f}$"
+
+    lines = [
+        "% Generated by: python -m src.evaluate --e3 --latex report/e3_table.tex",
+        "\\begin{tabular}{rlllrrrrr}",
+        "  \\toprule",
+        "  Row & Labels & Crop & Weight decay & Train acc.\\ (\\%) & Test acc.\\ (\\%) "
+        "& Test, last 10 (\\%) & Dead ReLU (\\%) & $>99\\%$ at epoch \\\\",
+        "  \\midrule",
+    ]
+    for r in rows:
+        if r["row"] == 5:
+            lines.append("  \\midrule")
+        wd = "$5\\times10^{-4}$" if r["weight_decay"] else "off"
+        lines.append(
+            f"  {r['row']} & {'random' if r['label_corruption'] else 'true'} & "
+            f"{'on' if r['augment'] else 'off'} & {wd} & {pct(r, 'train_acc')} & "
+            f"{pct(r, 'test_acc')} & {pct(r, 'test_acc_last10')} & "
+            f"{pct(r, 'dead_relu_frac')} & "
+            f"{_fit_range(r['fit_epochs'])} \\\\"
+        )
+    lines += ["  \\bottomrule", "\\end{tabular}", ""]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -197,14 +369,31 @@ def _parse_args() -> argparse.Namespace:
         action="store_true",
         help="If set, only print evaluation and exit (no additional side effects)",
     )
+    p.add_argument(
+        "--e3",
+        action="store_true",
+        help="Aggregate the E3 regularizer table from e3_*.json",
+    )
+    p.add_argument(
+        "--latex",
+        default=None,
+        help="With --e3: also write the table as a LaTeX tabular to this path",
+    )
     return p.parse_args()
 
 
 if __name__ == "__main__":
     args = _parse_args()
     try:
-        stats = aggregate_runs(args.results_dir, args.pattern)
-        print_summary_table(stats)
-    except FileNotFoundError as exc:
+        if args.e3:
+            rows = aggregate_e3(args.results_dir)
+            print_e3_table(rows)
+            if args.latex:
+                Path(args.latex).write_text(e3_latex_table(rows), encoding="utf-8")
+                print(f"[evaluate] LaTeX table -> {args.latex}")
+        else:
+            stats = aggregate_runs(args.results_dir, args.pattern)
+            print_summary_table(stats)
+    except (FileNotFoundError, ValueError) as exc:
         print(f"[evaluate] ERROR: {exc}")
         raise SystemExit(1)

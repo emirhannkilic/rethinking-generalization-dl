@@ -55,7 +55,7 @@
   {\normalsize CMP4509 Introduction to Deep Learning --- Term Project Report}
 }
 \author{
-  Emirhan Kılıç\\
+  Emirhan K{\i}l{\i}\c{c}\\
   {\small Department of Computer Engineering}\\
   {\small \texttt{emirhan.kilic1@bahcesehir.edu.tr}}
   \and
@@ -102,7 +102,13 @@ and at $\alpha=1.0$ training failed completely ($10.00 \pm 0.10\%$), so this
 configuration does \emph{not} reproduce the paper's central random-label result.
 A single-seed diagnostic traces the failure to dying ReLUs in the classifier head;
 adding batch normalization there, or lowering the learning rate to $0.001$, lets
-the network fit random labels within $40$ epochs. Finally, we numerically verify
+the network fit random labels within $40$ epochs. We then add head batch
+normalization and run the regularizer ablation (random crop and weight decay,
+three seeds, $40$ epochs). With this model, random labels are fitted to
+$100.00 \pm 0.00\%$ training accuracy both without and with weight decay
+($5 \times 10^{-4}$). On clean labels, test accuracy is $82.94 \pm 0.23\%$ without
+regularizers and $88.41 \pm 0.33\%$ with random crop, whereas weight decay did not
+improve it in our setting. Finally, we numerically verify
 the construction behind Theorem~1, which needs $2n + d$ parameters for a scalar
 target and $d + 11n$ in our $10$-output implementation.
 \end{abstract}
@@ -164,6 +170,9 @@ CIFAR-10~\cite{krizhevsky2009learning} with a plain convolutional network
         pixels, Gaussian noise), the latter also with $\alpha = 1.0$.
   \item \textbf{E2}: Label corruption sweep across
         $\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$.
+  \item \textbf{E3}: Explicit regularizers (random crop, weight decay) on and off,
+        for true and random labels, using SmallCNN with batch normalization in
+        the classifier head (\Cref{sec:e3}).
 \end{itemize}
 We additionally provide a formal proof of the finite-sample expressivity
 theorem (\Cref{sec:background}), a full description of the experimental
@@ -260,6 +269,10 @@ the exact trainable parameter count is:
 This is about $3.1\times$ \emph{larger} than the small Inception network the
 original paper uses on CIFAR-10 ($1{,}649{,}402$ parameters). About $81\%$ of
 SmallCNN's parameters ($4{,}194{,}560$) are in the first fully-connected layer.
+
+\Cref{eq:cnn} is the model of the E1 and E2 runs. For the reason given in
+\Cref{sec:dying_relu}, the E3 runs insert \texttt{BatchNorm1d(256)} between the
+first linear layer and its ReLU ($5{,}159{,}242$ parameters).
 
 %% ----------------------------------------------------------
 \subsection{Theorem 1: Finite-Sample Expressivity of 2-Layer ReLU Networks}
@@ -434,14 +447,16 @@ For each training point $\mathbf{x}_i$,
     Learning rate      & 0.01 (constant schedule) \\
     Batch size         & 128 (full dataset held in memory) \\
     Epochs             & 40 (smoke-test: 1) \\
-    Architecture       & SmallCNN ($5{,}158{,}730$ params) \\
+    Architecture (E1, E2) & SmallCNN ($5{,}158{,}730$ params) \\
+    Architecture (E3)  & SmallCNN with head BN ($5{,}159{,}242$ params) \\
     Seeds              & 42, 123, 456 \\
     Label corruption $\alpha$ & 0.0, 0.2, 0.4, 0.6, 0.8, 1.0 \\
     Input modes        & \texttt{true} (all $\alpha$); \texttt{shuffled\_pixels},
                          \texttt{random\_pixels}, \\
                        & \texttt{gaussian\_noise} ($\alpha = 1.0$ only) \\
-    Augmentation       & None (disabled for E1, E2) \\
-    Weight decay       & 0.0 (disabled for E1, E2) \\
+    Augmentation       & None for E1, E2; random crop in E3 rows 2 and 4 \\
+    Weight decay       & 0.0 for E1, E2; $5 \times 10^{-4}$ in E3 rows 3, 4, 6 \\
+    Dropout            & None (all experiments) \\
     \midrule
     Hardware (Windows) & NVIDIA GeForce RTX 5070 GPU (CUDA) \\
     Hardware (macOS)   & Apple Silicon (MPS fallback supported) \\
@@ -470,8 +485,10 @@ Our setup deviates from Zhang et al.~\cite{zhang2017understanding} as follows:
         images scaled to $[0,1]$.
   \item \textbf{Corruption procedures.} Label sampling and all three corrupted
         input modes differ as described in \Cref{sec:problem}.
-  \item \textbf{Training accuracy.} We record it as a running average over the
-        mini-batches of each epoch, while the weights are being updated.
+  \item \textbf{Training accuracy.} For E1 and E2 it is a running average over
+        the mini-batches of each epoch, while the weights are being updated. For
+        E3 it is measured after each epoch in evaluation mode, on the
+        un-augmented training images and the corrupted labels.
   \item \textbf{In-Memory Batching.} Rather than disk-streaming data loaders,
         we load the CIFAR-10 tensors directly into device memory with
         a fixed batch size of $128$ and deterministic seed shuffling.
@@ -498,7 +515,7 @@ Our setup deviates from Zhang et al.~\cite{zhang2017understanding} as follows:
   \centering
   \caption{%
     Empirical reproduction results on CIFAR-10 across three random seeds ($42, 123, 456$).
-    All runs use SmallCNN ($5{,}158{,}730$ parameters) trained for $40$ epochs with SGD (momentum $0.9$, learning rate $0.01$, batch size $128$, no weight decay, no data augmentation).
+    All runs use SmallCNN without head batch normalization ($5{,}158{,}730$ parameters) trained for $40$ epochs with SGD (momentum $0.9$, learning rate $0.01$, batch size $128$, no weight decay, no data augmentation).
     Conv.\ Epoch indicates the first epoch at which training accuracy exceeds $95\%$.
     Values are final-epoch mean $\pm$ sample standard deviation. The $\alpha = 0.6$
     and $0.8$ runs had not converged, and all $\alpha = 1.0$ runs failed to train
@@ -529,8 +546,8 @@ Our setup deviates from Zhang et al.~\cite{zhang2017understanding} as follows:
 \subsection{Learning Curves and Empirical Visualizations}
 
 \Cref{fig:curves} shows the empirical learning curves (training and test accuracy across $40$ epochs) for the label corruption sweep $\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8, 1.0\}$ over three random seeds.
-The figure files in this section were produced by plotting code that is not in the
-repository: \texttt{src/plot.py} does not regenerate them in this form, and the
+The figure files in this subsection were produced by plotting code that is not in
+the repository: \texttt{src/plot.py} does not regenerate them in this form, and the
 definition of their error bands has not been verified. \Cref{tab:results} is the
 reference for all numerical values.
 
@@ -592,18 +609,18 @@ reference for all numerical values.
   \label{fig:sweeps}
 \end{figure}
 
-\subsection{Failure at $\alpha = 1.0$: Dying ReLUs}
+\subsection{Failure at \texorpdfstring{$\alpha = 1.0$}{alpha = 1.0}: Dying ReLUs}
 \label{sec:dying_relu}
 
 In all saved runs with $\alpha = 1.0$, including the three input-corruption modes, training accuracy stays at $10.00 \pm 0.10\%$ and the training loss ends at $2.3028 \approx \ln 10$. This contradicts the original paper, where networks fit random labels.
 
-We re-ran the configuration with true pixels and seed $42$ using \texttt{src/diagnose\_dying\_relu.py}, and counted a unit of the $256$-unit classifier-head ReLU as dead if it output zero on all $512$ probe images. The dead fraction was $62\%$ after $10$ SGD steps, $96\%$ after $41$ steps, and $100\%$ at the end of epoch~1 ($391$ steps); in epochs 2--5 at least $255$ of the $256$ units remained dead. With the head inactive, the logits no longer depend on the input, essentially no gradient reaches the earlier layers, and the loss stays at $\ln 10$. \Cref{tab:diag} shows the effect of single changes to the configuration.
+We re-ran the configuration with true pixels and seed $42$ using \path{src/diagnose_dying_relu.py}, and counted a unit of the $256$-unit classifier-head ReLU as dead if it output zero on all $512$ probe images. The dead fraction was $62\%$ after $10$ SGD steps, $96\%$ after $41$ steps, and $100\%$ at the end of epoch~1 ($391$ steps); in epochs 2--5 at least $255$ of the $256$ units remained dead. With the head inactive, the logits no longer depend on the input, essentially no gradient reaches the earlier layers, and the loss stays at $\ln 10$. \Cref{tab:diag} shows the effect of single changes to the configuration.
 
 \begin{table}[h]
   \centering
   \caption{Diagnostic runs at $\alpha = 1.0$, true pixels, seed $42$ only, at most $60$ epochs; a run stops once training accuracy exceeds $99\%$.}
   \label{tab:diag}
-  \small
+  \resizebox{\textwidth}{!}{%
   \begin{tabular}{lrrr}
     \toprule
     \textbf{Change from our configuration} & \textbf{Epoch} & \textbf{Train Acc (\%)} & \textbf{Dead head units (\%)} \\
@@ -614,10 +631,153 @@ We re-ran the configuration with true pixels and seed $42$ using \texttt{src/dia
     Per-image whitening                                       & $60$ & $15.2$ & $89.5$ \\
     Whitening, learning rate $0.1$, decay $0.95$ per epoch    & $60$ & $68.2$ & $63.7$ \\
     \bottomrule
-  \end{tabular}
+  \end{tabular}%
+  }
 \end{table}
 
-Batch normalization in the head, or a learning rate of $0.001$, therefore allows SmallCNN to fit random labels within the $40$-epoch budget, so the budget alone does not explain the failure. These results come from one seed; we have not measured their effect at other values of $\alpha$ or on the input-corruption modes, and the results in \Cref{tab:results} were produced \emph{without} either change. That the other seeds and input modes failed for the same reason is an inference from their matching losses and nearly identical training-accuracy curves (within $0.22$ percentage points for each seed).
+Batch normalization in the head, or a learning rate of $0.001$, therefore allows SmallCNN to fit random labels within the $40$-epoch budget, so the budget alone does not explain the failure. These results come from one seed; we have not measured their effect at other values of $\alpha$ or on the input-corruption modes, and the results in \Cref{tab:results} were produced \emph{without} either change. That the other seeds and input modes failed for the same reason is an inference from their matching losses and nearly identical training-accuracy curves (within $0.22$ percentage points for each seed). The E3 runs below confirm over
+three seeds that SmallCNN with head batch normalization fits random labels.
+
+%% ----------------------------------------------------------
+\subsection{Explicit Regularizers (E3)}
+\label{sec:e3}
+%% ----------------------------------------------------------
+
+\paragraph{Protocol.}
+Following Table~1 and Appendix~E of Zhang et al.~\cite{zhang2017understanding},
+we switch random cropping and weight decay on and off (\Cref{tab:e3}). All six
+rows use SmallCNN with head batch normalization, SGD with momentum $0.9$, a
+constant learning rate of $0.01$, batch size $128$, $40$ epochs and seeds
+$42, 123, 456$. Rows~1 and~5 are the E1 baselines ($\alpha = 0$ and
+$\alpha = 1$), rerun with this model so that every row shares one configuration;
+the E1 and E2 numbers in \Cref{tab:results} come from the model without head
+batch normalization and are not directly comparable.
+Random cropping reflect-pads each training image by $4$ pixels and takes an
+independent random $32 \times 32$ crop per image in every mini-batch, with no
+horizontal flips. Weight decay is fixed at $5 \times 10^{-4}$, was not tuned, and
+is applied to all parameters, including biases and batch-normalization
+parameters.
+
+\paragraph{No dropout.}
+We use no dropout. The paper states that only Inception~V3 on ImageNet uses
+dropout in its experiments, and its CIFAR-10 comparison (Table~1) toggles only
+random cropping and weight decay. Adding dropout would introduce a regularizer
+that has no counterpart in the CIFAR-10 results we compare against.
+
+\begin{table}[h]
+  \centering
+  \caption{E3 on CIFAR-10, mean $\pm$ sample standard deviation over seeds
+  $42, 123, 456$. Training accuracy is measured on un-augmented images against the
+  training labels (random in rows 5 and 6); test accuracy uses the clean test
+  set. Values are from epoch $40$, except ``Test, last 10'', which first averages
+  each run's test accuracy over epochs $31$--$40$. ``Dead ReLU'' is the share of
+  the $256$ head units that output zero on all $50{,}000$ training images at epoch
+  $40$. The last column gives the range over seeds of the first epoch with
+  training accuracy above $99\%$.}
+  \label{tab:e3}
+  \resizebox{\textwidth}{!}{%
+    \IfFileExists{e3_table.tex}{\input{e3_table.tex}}{\input{report/e3_table.tex}}%
+  }
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \IfFileExists{../figures/e3_learning_curves.pdf}{%
+    \includegraphics[width=\linewidth]{../figures/e3_learning_curves.pdf}%
+  }{%
+    \IfFileExists{figures/e3_learning_curves.pdf}{%
+      \includegraphics[width=\linewidth]{figures/e3_learning_curves.pdf}%
+    }{%
+      \fbox{\parbox{0.95\linewidth}{\centering\vspace{2em}\textit{[Figure placeholder: e3\_learning\_curves.pdf]}\vspace{2em}}}%
+    }%
+  }
+  \caption{%
+    E3 learning curves: mean over seeds $42, 123, 456$, with bands of $\pm 1$
+    sample standard deviation (symmetric, so they can extend past $100\%$).
+    (a)~Training accuracy against the training labels on un-augmented images.
+    (b)~Accuracy on the clean test set. The insets enlarge epochs $20$--$40$.
+    Colour and marker give the labels and cropping (rows 5 and 6 use random
+    labels); dashed lines have weight decay. Where lines coincide, as rows 1, 5
+    and 6 do at $100\%$ training accuracy, the later row is drawn on top.
+  }
+  \label{fig:e3_curves}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \IfFileExists{../figures/e3_ablation_bar.pdf}{%
+    \includegraphics[width=\linewidth]{../figures/e3_ablation_bar.pdf}%
+  }{%
+    \IfFileExists{figures/e3_ablation_bar.pdf}{%
+      \includegraphics[width=\linewidth]{figures/e3_ablation_bar.pdf}%
+    }{%
+      \fbox{\parbox{0.95\linewidth}{\centering\vspace{2em}\textit{[Figure placeholder: e3\_ablation\_bar.pdf]}\vspace{2em}}}%
+    }%
+  }
+  \caption{%
+    E3 accuracy by row at epoch $40$ and averaged over epochs $31$--$40$. Bars
+    are means over the three seeds, error bars $\pm 1$ sample standard deviation,
+    and dots individual seeds. (a)~Training accuracy against the training labels.
+    (b)~Accuracy on the clean test set; the dotted line marks the $10\%$ chance
+    level. Shading marks the weight-decay rows on true labels (3, 4) and the
+    random-label rows (5, 6).
+  }
+  \label{fig:e3_bar}
+\end{figure}
+
+\paragraph{Clean labels.}
+Without any explicit regularizer, test accuracy is $82.94 \pm 0.23\%$
+(row~1), about one point below the E1 baseline without head batch normalization
+($83.97 \pm 0.21\%$). Random cropping raises it to $88.41 \pm 0.33\%$
+(row~2, $+5.47$ points) and narrows the gap between training and test accuracy
+from $17.06$ to $11.22$ points. In the paper, the small Inception network gains
+$3.56$ points from random cropping ($85.75\% \to 89.31\%$). Cropping also slows
+fitting: row~2 first exceeds $99\%$ training accuracy at epochs $28$--$31$,
+against epoch $7$ for row~1, while its mean test accuracy stays above that of
+row~1 from epoch $12$ onward (\Cref{fig:e3_curves}).
+
+Weight decay did not help here. Alone, it gives $80.39 \pm 4.21\%$ (row~3,
+$-2.55$ points against row~1); combined with cropping it gives
+$85.31 \pm 1.73\%$ (row~4), above row~1 but below cropping alone. The paper
+instead reports a small gain from weight decay alone ($85.75\% \to 86.03\%$) and
+$89.05\%$ with both. Our weight-decay runs are unstable under the constant
+learning rate: between epochs $11$ and $40$, test accuracy falls by up to $11.8$
+points from one epoch to the next in row~3 and $3.3$ points in row~4, compared
+with at most $0.3$ points in row~1. The final-epoch mean of row~3 is dominated by
+one seed ($75.53\%$, against $82.95\%$ and $82.69\%$ for the other two).
+Averaging over the last ten epochs reduces the spread, but rows~3 and~4
+($81.07 \pm 1.73\%$ and $86.74 \pm 0.29\%$) remain below rows~1 and~2
+($83.01 \pm 0.19\%$ and $87.97 \pm 0.22\%$). This ten-epoch average was added
+after seeing the results. We tested a single coefficient without a learning-rate
+decay, so these runs do not show that weight decay is harmful in general.
+
+The instability appears as sudden dips in the insets of \Cref{fig:e3_curves}: the
+mean training accuracy of row~3 falls at epochs $27$, $32$ and $39$. Both
+weight-decay rows are lower at epoch $40$ than on average over epochs $31$--$40$,
+in test accuracy by $0.7$ points in row~3 and $1.4$ points in row~4, and the
+individual seeds in \Cref{fig:e3_bar} show the single low run behind the wide
+error bar of row~3.
+
+\paragraph{Random labels.}
+With and without weight decay, the network reaches $100.00 \pm 0.00\%$ training
+accuracy on random labels while test accuracy stays at chance level
+($9.74 \pm 0.24\%$ and $9.89 \pm 0.19\%$). It first exceeds $99\%$ training
+accuracy at epochs $13$--$14$ without weight decay and at epoch $14$ with it,
+compared with epoch $7$ for true labels. All six random-label runs end at
+$100.0\%$ training accuracy (\Cref{fig:e3_bar}), and every seed stays above
+$99.9\%$ from epoch $15$ onward, while test accuracy remains near $10\%$
+throughout (\Cref{fig:e3_curves}). Weight decay at this strength therefore
+did not prevent memorization, in line with the paper's Appendix~E, where the
+Inception network still fits random labels with weight decay. We did not run the
+appendix's experiments with augmentation on random labels.
+
+\paragraph{Interpretation.}
+The unregularized network already generalizes on true labels, so these
+regularizers are not necessary for generalization in this setting; weight decay
+leaves the network able to memorize random labels, so it is not sufficient to
+control it. Random cropping improved test accuracy but does not close the gap
+between training and test accuracy. No head unit was dead at the end of any of
+the $18$ runs.
 
 \subsection{Discussion}
 
@@ -632,16 +792,18 @@ The trend agrees with Figure~1(c) of the original paper up to $\alpha = 0.4$, bu
 The clean baseline first exceeds $95\%$ training accuracy at epoch $11.0 \pm 0.0$, compared with $24.3 \pm 0.6$ at $\alpha=0.2$ ($2.21\times$ slowdown) and $32.3 \pm 1.2$ at $\alpha=0.4$ ($2.94\times$ slowdown) (\Cref{fig:slowdown}). This is consistent with the slowdown in Figure~1(b) of the original paper, but we cannot measure it for $\alpha \ge 0.6$.
 
 \paragraph{Finite-Sample Expressivity vs.\ Generalization.}
-The construction in \texttt{src/constructive.py} reaches $100.0\%$ training accuracy on real CIFAR-10 images for $n$ up to $2{,}000$ with $d + 11n$ parameters ($4{,}172$ for $n=100$, $14{,}072$ for $n=1{,}000$, and $25{,}072$ for $n=2{,}000$), with solver residuals between $10^{-10}$ and $10^{-5}$ and test accuracy between $10.00\%$ and $12.10\%$ (\Cref{tab:constructive}).
+Our implementation of the construction reaches $100.0\%$ training accuracy on real CIFAR-10 images for $n$ up to $2{,}000$ with $d + 11n$ parameters ($4{,}172$ for $n=100$, $14{,}072$ for $n=1{,}000$, and $25{,}072$ for $n=2{,}000$), with solver residuals between $10^{-10}$ and $10^{-5}$ and test accuracy between $10.00\%$ and $12.10\%$ (\Cref{tab:constructive}).
 For the full training set, SmallCNN's $5{,}158{,}730$ parameters are about $50\times$ the scalar-target count $2n + d = 103{,}072$ and about $9\times$ the $10$-output count $d + 11n = 553{,}072$.
-Such capacity does not by itself imply that SGD will find a memorizing solution, as the $\alpha = 1.0$ runs show. The same architecture reaches $83.97 \pm 0.21\%$ test accuracy on clean labels and fits $99.97 \pm 0.04\%$ and $98.33 \pm 0.79\%$ of the training labels at $\alpha = 0.2$ and $0.4$, with much lower test accuracy, in line with the paper's argument that label-independent capacity measures cannot explain generalization.
+Such capacity does not by itself imply that SGD will find a memorizing solution, as the E1 $\alpha = 1.0$ runs show. The same architecture reaches $83.97 \pm 0.21\%$ test accuracy on clean labels and fits $99.97 \pm 0.04\%$ and $98.33 \pm 0.79\%$ of the training labels at $\alpha = 0.2$ and $0.4$, with much lower test accuracy, in line with the paper's argument that label-independent capacity measures cannot explain generalization.
 
 \paragraph{Limitations.}
 \begin{itemize}
-  \item The saved runs do not reproduce the fitting of fully random labels, and do not test the input-randomization claims.
+  \item The E1 and E2 runs do not reproduce the fitting of fully random labels; only the E3 runs with head batch normalization do. The input-randomization claims remain untested.
+  \item The E2 sweep has not been rerun with head batch normalization.
   \item The $\alpha = 0.6$ and $0.8$ runs did not converge within $40$ epochs.
-  \item The dying-ReLU diagnosis rests on single-seed runs.
-  \item We ran no experiments with explicit regularizers, and report no MLP results.
+  \item The dying-ReLU diagnosis of the cause rests on single-seed runs.
+  \item E3 uses one architecture, one weight-decay coefficient and a constant learning rate, and does not combine random cropping with random labels.
+  \item We report no MLP results.
 \end{itemize}
 
 %% ============================================================
@@ -651,16 +813,19 @@ Such capacity does not by itself imply that SGD will find a memorizing solution,
 
 We partially reproduced the randomization and label-corruption experiments of
 Zhang et al.~\cite{zhang2017understanding} on CIFAR-10 across three random
-seeds ($42, 123, 456$) using SmallCNN ($5{,}158{,}730$ parameters) without
-weight decay, dropout, or data augmentation. The network generalizes well on
+seeds ($42, 123, 456$) using SmallCNN. In the experiments without weight decay,
+dropout, or data augmentation (E1, E2), the network generalizes well on
 clean data ($83.97 \pm 0.21\%$ test accuracy), fits $98.33 \pm 0.79\%$ of the
 training labels at $\alpha = 0.4$, and shows a monotone loss of test accuracy and
 a $2.21\times$--$2.94\times$ convergence slowdown for $\alpha = 0.2$ and $0.4$.
 It did not converge at $\alpha = 0.6$ and $0.8$, and it failed to fit fully random
 labels because the ReLU units of its classifier head died in the first epoch
-(diagnosed on one seed). Single-seed runs with head batch normalization or a lower
-learning rate did fit random labels; confirming this across seeds and values of
-$\alpha$ is the next step.
+(diagnosed on one seed). With batch normalization in the head, it fits random
+labels on all three seeds, with or without weight decay, while test accuracy stays
+at chance. On true labels, random cropping raised test accuracy from
+$82.94 \pm 0.23\%$ to $88.41 \pm 0.33\%$, whereas weight decay at
+$5 \times 10^{-4}$ brought no improvement under our constant learning rate.
+Rerunning the E2 sweep with the corrected model is the next step.
 
 We also verified the construction behind Theorem~1 numerically ($2n + d$
 parameters for a scalar target, $d + 11n$ in our $10$-output implementation).
@@ -672,7 +837,7 @@ configuration will realize it, nor that the resulting solution generalizes.
 %% ============================================================
 
 \begin{itemize}
-  \item \textbf{Emirhan Kılıç:} Repository setup, cross-platform PyTorch pipeline (\texttt{src/data.py}, \texttt{src/models.py}, \texttt{src/train.py}), full GPU experiment execution across seeds, and experimental setup documentation.
+  \item \textbf{Emirhan K{\i}l{\i}\c{c}:} Repository setup, cross-platform PyTorch pipeline (\texttt{src/data.py}, \texttt{src/models.py}, \texttt{src/train.py}), full GPU experiment execution across seeds, and experimental setup documentation.
   \item \textbf{Yakup Nail Ceylan:} Mathematical derivation and numerical verification of Theorem~1 (\texttt{src/constructive.py}), evaluation aggregation (\texttt{src/evaluate.py}), and background/theory sections.
   \item \textbf{Ahmet Erbey:} Visualization pipeline (\texttt{src/plot.py}), reproduction of Figure~1 learning and corruption-sweep curves, quantitative results analysis, and final report editing.
 \end{itemize}
@@ -688,19 +853,25 @@ In accordance with course policy, AI coding and writing assistants (Google Gemin
 \label{sec:code}
 %% ============================================================
 
-The source code and instructions for the training runs, the dying-ReLU
+The source code and instructions for the training runs, the regularizer
+ablation, the dying-ReLU
 diagnostics and the Theorem~1 construction are available at the address below
-(the code that drew the figures is not included):
+(the code that drew \Cref{fig:curves,fig:sweeps} is not included):
 
 \begin{center}
   \url{https://github.com/emirhannkilic/rethinking-generalization-dl}
 \end{center}
 
-The reported conditions correspond to the following commands (the second also
-runs $\alpha = 0.1$, which is not reported):
+The reported conditions correspond to the following commands. The flag
+\texttt{--no-head-bn} selects the model of E1 and E2; the current code stores
+their running-average training accuracy as \texttt{running\_train\_acc}. The
+second command also runs $\alpha = 0.1$, which is not reported.
 \begin{verbatim}
-  python -m src.train --mode randomization --seeds 42 123 456 --epochs 40
-  python -m src.train --mode corruption_sweep --seeds 42 123 456 --epochs 40
+  python -m src.train --mode randomization --epochs 40 --no-head-bn
+  python -m src.train --mode corruption_sweep --epochs 40 --no-head-bn
+  python -m src.train --mode e3
+  python -m src.evaluate --e3 --latex report/e3_table.tex
+  python -m src.plot --e3
   python -m src.constructive --device cuda --n 1000 --use-cifar
   python -m src.diagnose_dying_relu
 \end{verbatim}

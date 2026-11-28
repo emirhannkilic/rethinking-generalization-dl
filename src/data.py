@@ -17,6 +17,7 @@ from typing import Tuple
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 import torchvision
 import torchvision.transforms as T
 
@@ -108,7 +109,8 @@ def apply_label_corruption(
     corrupted_labels[corrupt_idx] = torch.tensor(random_labels, dtype=torch.long)
 
     # Sanity check: class distribution should be roughly uniform.
-    if corruption_rate == 1.0:
+    # Skipped for small subsets (smoke test), where sampling noise exceeds 20 %.
+    if corruption_rate == 1.0 and n >= 5000:
         counts = torch.bincount(corrupted_labels, minlength=10).float()
         expected = n / 10.0
         assert torch.all(torch.abs(counts - expected) < 0.20 * expected), (
@@ -181,6 +183,44 @@ def apply_input_corruption(
         corrupted = noise
 
     return corrupted
+
+
+# ---------------------------------------------------------------------------
+# Augmentation (E3 only)
+# ---------------------------------------------------------------------------
+
+def random_crop(
+    images: torch.Tensor,
+    pad: int = 4,
+    generator: torch.Generator | None = None,
+) -> torch.Tensor:
+    """Reflect-pad a batch and take one random crop of the original size per image.
+
+    Runs on the device of *images*. No flips, rotations or colour changes.
+
+    Args:
+        images:    Float tensor of shape (N, C, H, W).
+        pad:       Pixels added on each side; offsets are uniform in [0, 2·pad].
+        generator: Optional RNG on the same device as *images*.
+
+    Returns:
+        New tensor of shape (N, C, H, W).
+    """
+    n, c, h, w = images.shape
+    device = images.device
+    padded = F.pad(images, (pad, pad, pad, pad), mode="reflect")
+
+    top  = torch.randint(0, 2 * pad + 1, (n,), device=device, generator=generator)
+    left = torch.randint(0, 2 * pad + 1, (n,), device=device, generator=generator)
+    rows = top[:, None]  + torch.arange(h, device=device)   # (N, H)
+    cols = left[:, None] + torch.arange(w, device=device)   # (N, W)
+
+    return padded[
+        torch.arange(n, device=device)[:, None, None, None],
+        torch.arange(c, device=device)[None, :, None, None],
+        rows[:, None, :, None],
+        cols[:, None, None, :],
+    ]
 
 
 # ---------------------------------------------------------------------------

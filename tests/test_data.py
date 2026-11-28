@@ -10,6 +10,7 @@ from src.data import (
     apply_label_corruption,
     apply_input_corruption,
     build_tensors,
+    random_crop,
 )
 
 
@@ -86,3 +87,27 @@ def test_build_tensors_smoke():
     assert train_y.shape == (500,)
     assert test_X.shape == (100, 3, 32, 32)
     assert test_y.shape == (100,)
+
+
+def test_random_crop_takes_a_crop_of_the_reflect_padded_image():
+    x = torch.rand(16, 3, 32, 32)
+    original = x.clone()
+    gen = torch.Generator().manual_seed(0)
+    out = random_crop(x, pad=4, generator=gen)
+
+    assert out.shape == x.shape
+    assert torch.equal(x, original)  # the stored training set is not modified
+
+    padded = torch.nn.functional.pad(x, (4, 4, 4, 4), mode="reflect")
+    offsets = set()
+    for i in range(len(x)):
+        matches = [
+            (t, l) for t in range(9) for l in range(9)
+            if torch.equal(out[i], padded[i, :, t:t + 32, l:l + 32])
+        ]
+        assert len(matches) == 1
+        offsets.add(matches[0])
+    assert len(offsets) > 1  # offsets are drawn per image, not per batch
+
+    again = random_crop(x, pad=4, generator=torch.Generator().manual_seed(0))
+    assert torch.equal(out, again)

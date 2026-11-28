@@ -54,16 +54,17 @@ rethinking-generalization-dl/
     models.py          SmallCNN ve MLP
     train.py           tek bir koşu: config alır, JSON yazar (+ CLI)
     run_experiments.py E1 + E2'yi topluca koşar
-    evaluate.py        seed'ler üzerinden mean ± sample std
+    evaluate.py        seed'ler üzerinden mean ± sample std; --e3 ile E3 tablosu
     plot.py            öğrenme eğrisi ve bozulma süpürmesi PDF'leri
     constructive.py    E4: Theorem 1 yapıcı çözümü
     diagnose_dying_relu.py  α=1.0 hatasının teşhis koşuları
-  tests/               data, models, pipeline ve constructive testleri
-  results/             27 koşunun JSON çıktısı (9 koşul × 3 seed)
+  tests/               data, models, pipeline, constructive ve e3 testleri
+  results/             E1/E2: 27 koşu (9 koşul × 3 seed, cnn_*.json)
+                       E3: 18 koşu (6 satır × 3 seed, e3_*.json)
     diagnostics/       teşhis koşularının JSON çıktısı (seed 42)
-  figures/             commit'lenmiş 3 PDF
+  figures/             5 PDF: 3 E1/E2 şekli ve 2 E3 şekli (e3_*.pdf, `python -m src.plot --e3`)
   notebooks/           boş (yalnızca .gitkeep)
-  report/              main.tex, references.bib
+  report/              main.tex, references.bib, e3_table.tex (evaluate.py üretir)
 ```
 
 Plan: notebook'lar mantık içermez, sadece `src/` fonksiyonlarını çağırır ve şekil çizer. Böylece lokalde ve Colab/Kaggle'da aynı kod çalışır. Notebook'lar henüz yazılmadı.
@@ -72,7 +73,8 @@ Plan: notebook'lar mantık içermez, sadece `src/` fonksiyonlarını çağırır
 
 | Model | Parametre | Durum |
 |---|---|---|
-| SmallCNN: 4 conv + BatchNorm bloğu, `Linear(16384→256)` → ReLU → `Linear(256→10)` | 5.158.730 | Tüm kayıtlı koşular |
+| SmallCNN: 4 conv + BatchNorm bloğu, `Linear(16384→256)` → `BatchNorm1d(256)` → ReLU → `Linear(256→10)` | 5.159.242 | Güncel varsayılan; E3 koşuları |
+| SmallCNN, başlıkta BatchNorm yok (`head_bn=False`, `--no-head-bn`) | 5.158.730 | Kayıtlı E1/E2 koşuları (`cnn_*.json`) ve teşhis koşuları |
 | MLP: 1 gizli katman, 512 birim | 1.578.506 | Kodda var, kayıtlı sonuç yok |
 
 SmallCNN, makalenin CIFAR-10'da kullandığı small Inception'dan (1.649.402) yaklaşık 3,1 kat **büyüktür**.
@@ -83,11 +85,36 @@ SmallCNN, makalenin CIFAR-10'da kullandığı small Inception'dan (1.649.402) ya
 |---|---|---|
 | E1 | Uygulandı, koşuldu (40 epoch) | α=1.0'da eğitim başarısız (%10). Piksel/gürültü koşuları da α=1.0 ile yapıldı; üç girdi bozucunun tanımı makaleden farklı |
 | E2 | Uygulandı, koşuldu (40 epoch) | α=0.6 ve 0.8 yakınsamadı; α=1.0 koşuları E1'deki başarısız koşularla aynı |
-| E3 | **Bekliyor** | Augmentation kodu yok, regularizer koşusu yok |
+| E3 | Uygulandı, koşuldu (40 epoch, 18 koşu; bkz. §5.3) | Rastgele etiket + augmentation (makale Tablo 4) matriste yok |
 | E4 | Uygulandı | 10 çıkışlı: `d + 11n` parametre (n=1000 için 14.072). Kod ve testler hâlâ `2n + d` (5.072) raporluyor |
 | Colab/Kaggle notebook'ları | **Bekliyor** | `notebooks/` boş |
 
-α=1.0 hatasının nedeni (yalnızca seed 42'de ölçüldü): sınıflandırıcı başlığındaki 256 ReLU biriminin tamamı ilk epoch'un sonunda ölü, loss ln 10 ≈ 2,3026'da kalıyor. Aynı seed ile teşhis koşularında başlığa `BatchNorm1d(256)` eklemek veya `lr=0.001` kullanmak ezberlemeyi sağladı. Koşular `python -m src.diagnose_dying_relu` ile tekrarlanabilir. Bu düzeltmeler eğitim koduna (`train.py`, `models.py`) uygulanmadı.
+α=1.0 hatasının nedeni (yalnızca seed 42'de ölçüldü): sınıflandırıcı başlığındaki 256 ReLU biriminin tamamı ilk epoch'un sonunda ölü, loss ln 10 ≈ 2,3026'da kalıyor. Aynı seed ile teşhis koşularında başlığa `BatchNorm1d(256)` eklemek veya `lr=0.001` kullanmak ezberlemeyi sağladı. Koşular `python -m src.diagnose_dying_relu` ile tekrarlanabilir.
+
+Başlıktaki `BatchNorm1d(256)` düzeltmesi artık `models.py` içinde varsayılan. Kayıtlı E1/E2 sonuçları bu düzeltmeden **önce** üretildi ve yeniden koşulmadı; yalnızca α=0.0 ve α=1.0 temelleri yeni modelle E3 satır 1 ve 5 olarak tekrar koşuldu. Bu yüzden E3 sayıları E2 süpürmesiyle doğrudan karşılaştırılamaz (E2'nin α=0.2–0.8 koşuları yeni modelle bekliyor).
+
+### 5.3 E3 protokolü
+
+Tek komut: `python -m src.train --mode e3` (var olan sonuç dosyalarını atlar; `--rows`, `--overwrite`). Tablo: `python -m src.evaluate --e3 --latex report/e3_table.tex`.
+
+| Satır | Etiket | Crop | Weight decay |
+|---|---|---|---|
+| 1 | temiz (α=0.0) | kapalı | 0 |
+| 2 | temiz | açık | 0 |
+| 3 | temiz | kapalı | 5e-4 |
+| 4 | temiz | açık | 5e-4 |
+| 5 | rastgele (α=1.0) | kapalı | 0 |
+| 6 | rastgele | kapalı | 5e-4 |
+
+- Matris `train.py` içindeki `E3_ROWS`, `E3_WEIGHT_DECAY`, `E3_EPOCHS`, `E3_SEEDS` sabitlerinde tanımlı; `evaluate.py` aynı tanımı kullanır.
+- Tüm satırlarda aynı: SmallCNN (başlıkta BatchNorm), SGD momentum 0.9, sabit lr 0.01, batch 128, 40 epoch, seed 42/123/456. `evaluate.py` bu ayarlar farklıysa veya bir seed eksikse hata verir.
+- Augmentation: yalnızca random crop; 4 piksel reflect padding, her görüntü için ayrı 32×32 kesit, cihaz üzerinde batch halinde (`data.random_crop`). Yatay çevirme yok. Crop RNG'si ayrı olduğundan mini-batch sırası augmentation'dan etkilenmez.
+- Weight decay 5e-4 sabit, test setinde ayarlanmadı. Optimizer'daki **tüm** parametrelere uygulanır (bias ve BatchNorm dahil).
+- Dropout yok: makale CIFAR-10 deneylerinde dropout kullanmıyor (yalnızca ImageNet'te Inception V3).
+- Metrikler her epoch sonunda eval modunda: train loss/acc augmentation'sız görüntülerde ve bozulmuş etiketlere göre; test loss/acc temiz test setinde. Raporlanan değer son epoch'tur, test setine göre epoch seçilmez. Mini-batch ortalamaları `running_train_*` alanlarında.
+- Tabloda ayrıca her koşunun son 10 epoch test accuracy ortalaması var (`test_acc_last10`). Bu sütun sonuçlar görüldükten sonra eklendi; ana değer son epoch'tur.
+- Gözlem: weight decay açıkken (satır 3, 4) sabit lr altında eğitim dalgalı; satır 3'te bir seed son epoch'ta %75,5, diğer ikisi %83,0 ve %82,7. Neden araştırılmadı.
+- Dead-ReLU oranı: 256 başlık ReLU biriminden, eğitim setindeki **hiçbir** görüntüde pozitif çıkmayanların oranı. Teşhis koşularındaki tanımdan (512 probe görüntüsü) farklıdır.
 
 ## 6. İş bölümü
 
@@ -128,11 +155,12 @@ Kontroller:
 | §3 Notebook'lar Colab/Kaggle'da çalışır | Notebook yok |
 | §3 Düzenli checkpoint, kaldığı yerden devam | Yalnızca isteğe bağlı son ağırlık kaydı (varsayılan kapalı, CLI seçeneği yok); resume yok |
 | §3 Şekiller sonuç dosyalarından üretilir, elle sayı girilmez | Commit'lenmiş şekilleri üreten kod repoda yok (`plot.py` bu halleriyle üretmiyor); rapor tabloları elle yazılmış |
-| §3 Her parametre tek yerde tanımlanır | Varsayılanlar `train.py` (iki yerde) ve `run_experiments.py` içinde tekrar ediyor; ikisi E1 girdi modlarında farklı α kullanıyor (1.0 ve 0.0) |
+| §3 Her parametre tek yerde tanımlanır | Varsayılanlar `train.py` (iki yerde) ve `run_experiments.py` içinde tekrar ediyor; ikisi E1 girdi modlarında farklı α kullanıyor (1.0 ve 0.0). E3 matrisi tek yerde |
+| §4.3 Train accuracy augmentation'sız ölçülür | Güncel kod uyuyor (E3). Kayıtlı E1/E2 dosyalarındaki `train_acc` ise epoch içi mini-batch ortalaması |
 | §7 `z_i` farklılığı assert edilir | Assert yok; kod sıralı kopyada eşit değerleri kaydırıyor ama `A` orijinal `z` ile kuruluyor |
 | §7 Parametre sayısı `2n + d` | 10 çıkışlı uygulama `d + 11n` |
 | §7, §10.1 E4 her zaman CPU + float64 | float64 korunuyor, ancak GPU destekleniyor; raporlanan koşular CUDA'da |
-| §7 Çekirdek (E1–E3) bitmeden E4'e başlanmaz | E4 uygulandı, E3 bekliyor |
+| §7 Çekirdek (E1–E3) bitmeden E4'e başlanmaz | E4, E3'ten önce uygulandı |
 | §7 İsteğe bağlı SGD ağırlık normu karşılaştırması | Yapılmadı (isteğe bağlıydı) |
 
 ## 8. Teslim kontrol listesi

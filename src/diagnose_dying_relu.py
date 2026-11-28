@@ -96,7 +96,7 @@ def run_variant(
 ) -> Dict[str, Any]:
     """Train one variant and return its per-epoch (and first-epoch step) log."""
     set_seed(seed)
-    model = SmallCNN()
+    model = SmallCNN(head_bn=False)  # the architecture that failed
     if head_bn:
         c = model.classifier
         model.classifier = nn.Sequential(c[0], c[1], nn.BatchNorm1d(256), nn.ReLU(), c[4])
